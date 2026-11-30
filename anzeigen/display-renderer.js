@@ -1160,6 +1160,31 @@ function dvBodoHTML(colour, data, rows, previewEl) {
 var FC_STD = { B: '1e2328', T: 'ffffff', U: '0089cf', H: '0089cf', V: 'ffffff',
                G: '1', F: '1', A: '1', W: '0', M: '0', P: {} };
 
+// Verspaetung "+X" (Schalter d, am Geraet ab Firmware 2.7.2), wie DisplayFreeColor:
+// Ziffernbreiten der Abfahrtszahl (xAdvance aus Poppins_Bold24pt7b / Poppins_SemiBold16pt7b)
+var FC_ZIFFERN = { bold24: [30, 17, 27, 29, 32, 30, 30, 25, 31, 28],
+                   semi16: [21, 11, 17, 18, 20, 21, 20, 17, 20, 20] };
+// Helligkeit 0..1000 wie fcHelligkeit am Geraet (Quadrat statt Potenz 2,2)
+function fcHelligkeit(hex) {
+  var v = parseInt(String(hex || '000000').replace('#', ''), 16) || 0;
+  var r = (v >> 16) & 255, g = (v >> 8) & 255, b = v & 255;
+  return Math.floor((2126 * r * r + 7152 * g * g + 722 * b * b) / 650250);
+}
+function fcKontrast10(a, b) {
+  var la = fcHelligkeit(a), lb = fcHelligkeit(b);
+  if (la < lb) { var t = la; la = lb; lb = t; }
+  return Math.floor((la + 50) * 10 / (lb + 50));
+}
+// Bis +5 orange, ab +6 rot; die hellere oder dunklere Variante, je nachdem was sich vom
+// Hintergrund besser abhebt, sonst die Schriftfarbe des Designs (DisplayFreeColor::delayColor)
+function fcVerspaetungFarbe(minuten, bg, schrift) {
+  var rot = minuten >= 6;
+  var hell = rot ? 'ff5050' : 'ffa000', dunkel = rot ? 'be0000' : 'b95500';
+  var kh = fcKontrast10(hell, bg), kd = fcKontrast10(dunkel, bg);
+  if (kh < 25 && kd < 25) return '#' + schrift;
+  return '#' + (kh >= kd ? hell : dunkel);
+}
+
 // Hintergrund des Bretts, mit Punktraster wie am Geraet (DOT_SIZE 3, DOT_SPACING 5).
 function dvFreeColorBg(cfg) {
   var aus = 'background:#' + cfg.B + ';';
@@ -1254,6 +1279,33 @@ function dvFreeColorHTML(colour, data, rows, previewEl, cfg) {
     var showOl = bOl.toLowerCase() !== bBg.toLowerCase();
     var destX = margin + maxW + 12;
     var destW = W - destX - FC_FONTS.cdSpace[fsIdx];
+    // Verspaetung: "+X" dicht links neben der Zahl, das Ziel endet 6 px davor
+    var plusHtml = '';
+    var verz = parseInt(dep.delay, 10) || 0, minuten = parseInt(dep.time, 10);
+    if (dsVal(colour, 'd') === 1 && verz > 0 && minuten > 0) {
+      var plus = '+' + verz, zahl = String(minuten);
+      var zahlW, plusW, plusFs, plusGewicht;
+      if (isMatrix) {
+        zahlW = zahl.length * (big ? 24 : 18);
+        plusW = plus.length * 12;
+      } else if (cfg.F === '2') {
+        zahlW = dvGeraetBreite(big ? 'fett18' : 'fett12', zahl);
+        plusW = dvGeraetBreite(big ? 'fett12' : 'sans9', plus);
+        plusFs = big ? 17 : 13; plusGewicht = big ? 700 : 400;
+      } else {
+        var tab = big ? FC_ZIFFERN.bold24 : FC_ZIFFERN.semi16;
+        zahlW = zahl.split('').reduce(function (a, ch) { return a + (tab[ch.charCodeAt(0) - 48] || 0); }, 0);
+        plusW = dvGeraetBreite(big ? 'pop12' : 'pop10', plus);
+        plusFs = big ? 23.4 : 19.5; plusGewicht = 600;
+      }
+      var luecke = big ? 6 : 4;
+      destW = Math.min(destW, W - margin - zahlW - luecke - plusW - 6 - destX);
+      var farbe = fcVerspaetungFarbe(verz, cfg.B, cfg.T);
+      plusHtml = '<div style="position:absolute;right:' + (margin + zahlW + luecke) + 'px;top:0;height:' + rowH
+               + 'px;display:flex;align-items:center;color:' + farbe + ';font-weight:' + (plusGewicht || 400)
+               + ';font-size:' + (plusFs || 16) + 'px;">'
+               + (isMatrix ? dvLedTextSvg(plus, 2, farbe, true) : escapeHtmlFt(plus)) + '</div>';
+    }
     html += '<div style="position:absolute;left:0;top:' + (i * rowH) + 'px;width:' + W + 'px;height:' + rowH + 'px;">';
     if (cfg.A === '0') {
       html += '<div style="position:absolute;left:' + margin + 'px;top:0;height:' + rowH + 'px;width:' + badgeW
@@ -1299,7 +1351,7 @@ function dvFreeColorHTML(colour, data, rows, previewEl, cfg) {
     html += '<div style="position:absolute;right:' + margin + 'px;top:0;height:' + rowH
           + 'px;display:flex;align-items:center;color:#' + cfg.T + ';font-weight:700;font-size:' + cdFs + 'px;' + glowT + '">'
           + (isMatrix ? dvLedTextSvg(String(dep.time), ledCdPx, '#' + cfg.T, true) : dep.time) + '</div>';
-    html += '</div>';
+    html += plusHtml + '</div>';
   });
   return '<div style="position:relative;width:' + W + 'px;height:' + H + 'px;font-family:' + font
        + ';overflow:hidden;' + dvFreeColorBg(cfg) + '">' + html + '</div>';

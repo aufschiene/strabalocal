@@ -261,6 +261,19 @@
   }
   #schleier .sinn.warnung { background: rgba(235, 57, 36, .12); color: var(--akzent); }
   #schleier .sinn.doppelt { background: rgba(27, 27, 27, .08); color: var(--tinte); }
+  #schleier .sinn.ok { background: rgba(47, 158, 85, .14); color: #2f9e55; }
+  /* Zusammenfassung nach dem Speichern (28.11.2026) */
+  #dlgInhalt .zs-karte { border: 2px solid var(--tinte); border-radius: 10px; padding: 12px 14px 4px; margin-bottom: 10px; background: #fff; }
+  #dlgInhalt .zs-brett { padding-bottom: 10px; margin-bottom: 10px; border-bottom: 1px dashed rgba(27, 27, 27, .2); }
+  #dlgInhalt .zs-brett:last-child { border-bottom: 0; margin-bottom: 4px; }
+  #dlgInhalt .zs-nr { font-size: 11px; opacity: .6; }
+  #dlgInhalt .zs-st { font-size: 15px; font-weight: 700; line-height: 1.35; }
+  #dlgInhalt .zs-li + .zs-st { margin-top: 6px; }
+  #dlgInhalt .zs-li { font-size: 13px; margin-top: 2px; }
+  #dlgInhalt .zs-zus { font-size: 12px; opacity: .65; margin-top: 3px; }
+  #dlgInhalt .zs-zeile { display: flex; justify-content: space-between; gap: 10px; font-size: 13px; padding: 7px 0; border-top: 1px dashed rgba(27, 27, 27, .2); }
+  #dlgInhalt .zs-zeile:first-child { border-top: 0; }
+  #dlgInhalt .zs-zeile b { text-align: right; }
   #schleier h3 { margin: 0 0 8px; font-size: 17px; }
   #schleier p { margin: 0 auto; font-size: 14px; line-height: 1.55; max-width: 32ch; }
   #schleier .knoepfe { display: flex; gap: 8px; justify-content: center; margin-top: 18px; flex-wrap: wrap; }
@@ -591,7 +604,7 @@
 <script src="renderer-host.js?v=3"></script>
 <!-- Die Versionsnummer bei jeder Aenderung am Renderer hochzaehlen: GitHub Pages
      liefert die Datei sonst bis zu zehn Minuten aus dem Cache weiter. -->
-<script src="display-renderer.js?v=8"></script>
+<script src="display-renderer.js?v=9"></script>
 <script>
 const DEP_API  = 'https://api.straba.at/api/v1/wl/departures';
 const SUCH_API = 'https://api.straba.at/api/v1/stops/search';
@@ -708,9 +721,10 @@ const STIL_KANN = {
   // Linienfarbe, darum kein Badge-Schalter. Bei 0 das Wiener Quadrat. minEinheit: "Min"
   // hinter der Zahl (ds m3).
   28: { blinken: 'quadrat', linienFarben: true, minEinheit: true },
-  101: { blinken: 'quadrat' },
-  102: { blinken: 'quadrat' },
-  103: { blinken: 'quadrat' }
+  // Eigene Designs: "+X" links neben der Abfahrtszahl, am Geraet erst ab 2.7.2 (kannVerspaetung)
+  101: { blinken: 'quadrat', verspaetung: true },
+  102: { blinken: 'quadrat', verspaetung: true },
+  103: { blinken: 'quadrat', verspaetung: true }
 };
 // Zeichen, mit dem die Vorschau die stil-eigene Darstellung (o0) nachbildet.
 const NULL_ART_ZEICHEN = { quadrat: '\u25A0', stern: '*' };
@@ -929,12 +943,12 @@ function designTeil(d) {
   if (k.fahrzeug) aus += '|h' + e.h + '|n' + e.n + '|k' + e.k;
   if (k.blinken) aus += '|o' + e.o;
   if (k.matrixSchrift) aus += '|f' + e.f;
-  if (k.verspaetung) aus += '|p' + e.d;
+  if (kannVerspaetung(c)) aus += '|p' + e.d;
   if (k.bahnsteig) aus += '|l' + (e.l || 0);
   // Stationsname der NL-Kopfzeile. Alle 26 Buchstaben sind am Geraet belegt, darum '#'.
   // Immer schreiben, auch leer: so bleibt "kein Name" beim naechsten Oeffnen erhalten.
   // Das Geraet ueberliest ein leeres Feld ohnehin (entryField verlangt Laenge > 1).
-  if (k.kopfName && (!k.kopfOptional || fwNlFarben())) aus += '|#' + nlKopfText(d);
+  if (k.kopfName && (!k.kopfOptional || fwStationszeile())) aus += '|#' + nlKopfText(d);
   aus += '|a' + (e.a === 0 ? 0 : 1);
   aus += '|j' + (e.x || 0) + '-' + (e.y || 0);
   aus += '|i' + standzeitVon(e, zeigtUhr(d));
@@ -955,7 +969,7 @@ function dsSegment(c, zeilenZahl, fenster, sortierung, d) {
   if (e.x) seg += '|x' + e.x;
   if (e.y) seg += '|y' + e.y;
   if (k.matrixSchrift && e.f) seg += '|f' + e.f;
-  if (k.verspaetung && e.d) seg += '|d' + e.d;
+  if (kannVerspaetung(c) && e.d) seg += '|d' + e.d;
   if (k.bahnsteig && e.l) seg += '|l' + e.l;
   if (k.schrift && e.t !== 1) seg += '|t' + e.t;
   if (k.grund && e.b) seg += '|b' + e.b;
@@ -967,7 +981,7 @@ function dsSegment(c, zeilenZahl, fenster, sortierung, d) {
   // trotzdem, denn die Vorschau dieser Seite liest ihre Werte aus genau dieser Zeile.
   // Ohne Display (displaysettingsBauen ruft je STIL auf) gilt das erste Display dieses
   // Stils, dieselbe Regel wie bei einstVon. Sonst stuende die Zeile ohne Namen da.
-  if (k.kopfName && (!k.kopfOptional || fwNlFarben())) {
+  if (k.kopfName && (!k.kopfOptional || fwStationszeile())) {
     const dKopf = d || displays.find(x => stilVon(x) === parseInt(c, 10));
     const kn = dKopf ? nlKopfText(dKopf) : '';
     // Bei 26/23/5 auch leer schreiben: "keine Stationszeile" ist eine Entscheidung, und
@@ -1627,7 +1641,10 @@ const NEU_SEIT = {
   uhr:       '2026-10-23',   // Uhrzeit als Zeile oder als ganzes Display
   blinken:   '2026-10-29',   // Null-Darstellung bei 0, jetzt fuer alle Stile mit Countdown
   bahnsteig: '2026-11-03',   // OEBB: Bahnsteig statt Zugtyp
-  automatik: '2026-11-03'    // Linien ruecken nach, wenn andere nicht fahren
+  automatik: '2026-11-03',   // Linien ruecken nach, wenn andere nicht fahren
+  // Verspaetung im eigenen Design (Firmware 2.7.2). Nur am Schalter, nicht oben am Block:
+  // der Block ist fuer alle anderen Stile nicht neu.
+  verspaetungEigen: '2026-11-30'
 };
 // Welcher Block zeigt das NEU oben? Ein Block ist neu, solange eine seiner Funktionen neu ist.
 const NEU_BLOCK = {
@@ -2085,6 +2102,24 @@ function fwNl() {
 const FW_MIT_NL_FARBEN = '2.6.14';
 function fwNlFarben() {
   return !!geraetVersion && versionMin(geraetVersion, FW_MIT_NL_FARBEN);
+}
+// Stationszeile bei Schweiz/Liechtenstein (26), Matrix (23) und DB S-Bahn (5): erst ab 2.7.0.
+// Die 2.6.14 ging am 25.11. raus, die Stationszeile kam am 27.11. dazu. Aeltere Geraete
+// zeichnen sie nicht, dann gibt es sie hier weder als Schalter noch in Vorschau und Zeilenzahl.
+const FW_MIT_STATIONSZEILE = '2.7.0';
+function fwStationszeile() {
+  return !!geraetVersion && versionMin(geraetVersion, FW_MIT_STATIONSZEILE);
+}
+// Verspaetung im eigenen Design (101 bis 103): erst ab 2.7.2 zeichnet das Geraet dort "+X"
+// (Kunde Muenchen 30.11.2026: ohne die Zahl liess sich die Ist-Zeit nicht gegenpruefen, nur
+// das S-Bahn-Design zeigte sie). Aeltere Geraete ueberlesen p und d dort folgenlos, der
+// Schalter waere eine Behauptung. Matrix und OEBB koennen es seit jeher.
+const FW_MIT_EIGEN_VERSPAETUNG = '2.7.2';
+function kannVerspaetung(c) {
+  c = parseInt(c, 10);
+  if (!(STIL_KANN[c] || {}).verspaetung) return false;
+  if (!istEigen(c)) return true;
+  return !!geraetVersion && versionMin(geraetVersion, FW_MIT_EIGEN_VERSPAETUNG);
 }
 // Ab dieser Firmware gibt es den Stil Vollfarbig (colour 28). Aeltere Geraete kennen die 28
 // nicht und zeichnen das Wiener Display in Gelb, darum steht er erst dann zur Wahl.
@@ -3817,8 +3852,10 @@ function speichernFragen() {
     sagen('Nichts zu speichern', 'Es ist noch kein Display mit Linien da.');
     return;
   }
+  // Im Rahmen (Geraeteportal oder Code-Seite setup.catch.it) reicht die Elternseite weiter,
+  // dann gehen sie nicht zwingend an catch.local (Code-Kopplung, 28.11.2026).
   dialogZeigen('Auf das Ger\u00e4t schreiben',
-    'Die Einstellungen gehen an ' + GERAETE_HOSTS[0] + '. Dein catch it startet danach neu.',
+    'Die Einstellungen gehen an ' + (imRahmen() ? 'dein Display' : GERAETE_HOSTS[0]) + '. Dein catch it startet danach neu.',
     [{ text: 'Abbrechen', still: true }, { text: 'Speichern', tun: speichern }], 'warnung');
 }
 
@@ -3903,17 +3940,135 @@ function geraeteDaten() {
   };
 }
 
+// ---- Gespeichert mit Zusammenfassung (28.11.2026) ----------------------------------------
+let rahmenSp = null;   // { daten, timer }
+function rahmenSpeichernStarten(daten) {
+  if (rahmenSp) clearTimeout(rahmenSp.timer);
+  // Antwortet die Display-Seite nicht binnen 1,5 s, ist sie aelter: dann wie bisher
+  rahmenSp = { daten: daten, timer: setTimeout(function () {
+    rahmenSp = null;
+    stand('Gespeichert um ' + uhrText().slice(0, 5) + '.');
+    sagen('Gespeichert', 'Dein catch it startet gerade neu.');
+  }, 1500) };
+}
+function rahmenSpeichernFertig(ok) {
+  const r = rahmenSp;
+  if (!r) return;
+  clearTimeout(r.timer);
+  rahmenSp = null;
+  if (!ok) {
+    stand('');
+    dialogZeigen('Nicht gespeichert', 'Dein Display hat nicht geantwortet. Vielleicht ist trotzdem gespeichert und es startet gerade neu. '
+      + 'Schau in einer Minute auf dein Display, sonst speichere nochmal.',
+      [{ text: 'Nochmal speichern', tun: speichern }, { text: 'Zurück', still: true }], 'warnung');
+    return;
+  }
+  stand('Gespeichert um ' + uhrText().slice(0, 5) + '.');
+  dialogZeigen('Gespeichert', 'Dein catch it startet neu und zeigt in etwa 15 Sekunden deine Abfahrten.',
+    [{ text: 'Weiter einstellen', tun: function () { try { window.parent.postMessage({ type: 'weiterEinstellen' }, '*'); } catch (e) {} } },
+     { text: 'Fertig', still: true, offen: true, tun: function () { try { window.parent.postMessage({ type: 'fertig' }, '*'); } catch (e) {} } }],
+    'ok', zusammenfassungHtml(r.daten));
+}
+window.addEventListener('message', function (ev) {
+  const d = ev.data;
+  if (!d || !rahmenSp || ev.source !== window.parent) return;
+  if (d.type === 'configSaving') {
+    clearTimeout(rahmenSp.timer);
+    // Antwortet das Display gar nicht (der Tunnel wartet hoechstens 25 s), nach 45 s Fehler
+    rahmenSp.timer = setTimeout(function () { rahmenSpeichernFertig(false); }, 45000);
+    stand('Speichere auf deinem Display ...');
+  } else if (d.type === 'configSaved') {
+    rahmenSpeichernFertig(!!d.ok);
+  }
+});
+// Liest dasselbe wie das Geraet: masterrow/timerow ("rbl|Linien|c..|r..|g..|d.."),
+// displaysettings (Zeilen je Design). Bretter gleicher d-Nummer gehoeren zusammen.
+function zusammenfassungHtml(daten) {
+  const esc = function (x) { return String(x).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); };
+  const bare = function (k) { return String(k || '').split('!')[0].trim().replace(/^[A-Z][A-Z0-9_]*:/, ''); };
+  const namen = {};
+  stationen.forEach(function (st) {
+    if (!st || !st.name) return;
+    String(st.rbl || '').split(',').forEach(function (k) {
+      k = k.split('!')[0].trim();
+      if (k) { namen[k] = namen[k] || st.name; namen[bare(k)] = namen[bare(k)] || st.name; }
+    });
+  });
+  const nameVon = function (tok) { return namen[tok] || namen[bare(tok)] || namen[bare(tok).split('>')[0]] || ''; };
+  const ds = {};
+  String(daten.displaysettings || '').split(';').forEach(function (teil) {
+    const c = /(?:^|\|)c(\d+)/.exec(teil), r = /\|r(\d+)/.exec(teil);
+    if (c && r && ds[c[1]] === undefined) ds[c[1]] = +r[1];
+  });
+  const zahlen = function (v) { return String(v || '').split(',').map(function (x) { return parseInt(x, 10) || 0; }); };
+  const zeilenListe = zahlen(daten.zeilen), farbListe = zahlen(daten.colour);
+  const bretter = [], nachSchluessel = {};
+  let i = 0;
+  (String(daten.masterrow || '') + ';' + String(daten.timerow || '')).split(';').forEach(function (seg) {
+    const f = seg.split('|').map(function (x) { return x.trim(); });
+    if (f.length < 2 || !f[0]) return;
+    let c = 0, r = 0, d = 0, g = '';
+    f.slice(2).forEach(function (t) {
+      const z = t.charAt(0).toLowerCase(), w = t.slice(1);
+      if (z === 'c') c = parseInt(w, 10) || 0;
+      else if (z === 'r') r = parseInt(w, 10) || 0;
+      else if (z === 'd') d = parseInt(w, 10) || 0;
+      else if (z === 'g') g = w;
+    });
+    if (!c) c = farbListe[i] || farbListe[0] || 0;
+    if (!r) r = ds[c] || zeilenListe[i] || zeilenListe[0] || 0;
+    const schl = d ? 'd' + d : 's' + i;
+    i++;
+    let b = nachSchluessel[schl];
+    if (!b) { b = nachSchluessel[schl] = { stationen: [], zeilen: r, stil: c ? stilTitel(c) : '', gehweg: '' }; bretter.push(b); }
+    const nm = [];
+    f[0].split(',').forEach(function (tok) { const n = nameVon(tok.split('!')[0].trim()); if (n && nm.indexOf(n) < 0) nm.push(n); });
+    const titel = nm.join(', ') || 'Haltestelle ' + bare(f[0].split(',')[0]);
+    let st = null;
+    b.stationen.forEach(function (x) { if (x.name === titel) st = x; });
+    if (!st) { st = { name: titel, linien: [], alle: false }; b.stationen.push(st); }
+    if (f[1] === '*' || f[1] === '') st.alle = true;
+    else f[1].split(',').forEach(function (tok) {
+      tok.split('+').forEach(function (teil) { const l = teil.split('>')[0].trim(); if (l && st.linien.indexOf(l) < 0) st.linien.push(l); });
+    });
+    const gw = [];
+    g.split(',').forEach(function (x) { const v = parseInt(x, 10) || 0; if (v > 0 && gw.indexOf(v) < 0) gw.push(v); });
+    if (gw.length && !b.gehweg) b.gehweg = gw.join(', ') + ' Min';
+  });
+  let h = '';
+  if (bretter.length) {
+    h += '<div class="zs-karte">';
+    bretter.slice(0, 12).forEach(function (b, i) {
+      h += '<div class="zs-brett">' + (bretter.length > 1 ? '<div class="zs-nr">Anzeige ' + (i + 1) + '</div>' : '');
+      b.stationen.slice(0, 8).forEach(function (st) {
+        const l = st.alle || !st.linien.length ? 'Alle Linien'
+          : (st.linien.length === 1 ? 'Linie' : 'Linien') + ': ' + st.linien.slice(0, 24).join(', ');
+        h += '<div class="zs-st">' + esc(st.name) + '</div><div class="zs-li">' + esc(l) + '</div>';
+      });
+      const zusatz = [b.zeilen ? b.zeilen + (b.zeilen === 1 ? ' Zeile' : ' Zeilen') : '', b.stil,
+                      b.gehweg ? 'Gehweg ' + b.gehweg : ''].filter(Boolean).join(' · ');
+      h += (zusatz ? '<div class="zs-zus">' + esc(zusatz) + '</div>' : '') + '</div>';
+    });
+    h += '</div>';
+  }
+  const nv = parseInt(daten.nightstart, 10), nb = parseInt(daten.nightend, 10);
+  const nachtText = daten.nightmode !== '1' ? 'aus' : nv + ' bis ' + nb + ' Uhr';
+  const stufe = ['', 'Dunkel', 'Mittel', 'Hell'][parseInt(daten.displaylight, 10)] || '';
+  h += '<div class="zs-karte"><div class="zs-zeile"><span>Nachtmodus</span><b>' + esc(nachtText) + '</b></div>'
+    + (stufe ? '<div class="zs-zeile"><span>Helligkeit</span><b>' + esc(stufe) + '</b></div>' : '') + '</div>';
+  return h;
+}
+
 async function speichern() {
   const daten = geraeteDaten();
   if (imRahmen()) {
-    // Im Portal: die Elternseite fuellt ihr Formular und schickt es ab, danach startet
-    // das Geraet neu. Eine Antwort bekommen wir nicht, darum sagen wir es direkt.
+    // Im Portal: die Elternseite schickt das Formular ab, danach startet das Geraet neu.
+    // Ab Firmware 2.7.0 speichert sie im Hintergrund und meldet configSaving/configSaved,
+    // dann zeigen wir hier "Gespeichert" mit Zusammenfassung (Paul 28.11.2026). Aeltere
+    // Display-Seiten antworten nicht und wechseln selbst die Seite: dann wie bisher.
     stand('Schicke an das Ger\u00e4t ...');
+    rahmenSpeichernStarten(daten);
     try { window.parent.postMessage(daten, '*'); } catch (e) {}
-    setTimeout(function () {
-      stand('Gespeichert um ' + uhrText().slice(0, 5) + '.');
-      sagen('Gespeichert', 'Dein catch it startet gerade neu.');
-    }, 600);
     return;
   }
 
@@ -4487,6 +4642,8 @@ const DLG_SINN = {
          + ' stroke-width="2" stroke-linecap="round" stroke-linejoin="round">'
          + '<path d="M3.5 6h17M9 6V3.8h6V6M5.8 6l1 14.2h10.4L18.2 6"/>'
          + '<path d="M10 10v6.4M14 10v6.4"/></svg>',
+  ok: '<svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor"'
+         + ' stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 12.5 9.5 17.5 19.5 6.5"/></svg>',
   doppelt: '<svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor"'
          + ' stroke-width="2" stroke-linecap="round" stroke-linejoin="round">'
          + '<rect x="2.4" y="3.6" width="19.2" height="13" rx="2.6"/>'
@@ -4595,13 +4752,11 @@ function nlKopfHeilen(kopf, d) {
 // ("Utrecht, Janskerkhof" wird "Janskerkhof"), auf 32 Zeichen gekuerzt.
 function nlKopfVorgabe(d) {
   const c = d ? stilVon(d) : 0;
-  // 26/23/5, Pauls Regel: "Eine Haltestelle? Name an erster Zeile. Viele Haltestellen?
-  // Kein Name, selber schuld." Also nur bei genau einer Station etwas vorschlagen, dann
-  // aber den vollen Namen.
-  if (kopfVollerName(c)) {
-    const namen = nlStationsNamenVoll(d);
-    return namen.length === 1 ? nlKopfKurz(namen[0], c).trim() : '';
-  }
+  // 26/23/5: die Stationszeile ist von Haus aus AUS und bleibt es, bis der Kunde den
+  // Schieber einmal umlegt (Paul 27.11.2026). Darum hier KEINE Vorgabe. Den Namen
+  // zum Anschalten holt kopfSchalten aus nlStationsNamen, und die Vorschlaege unter dem
+  // Feld stehen weiterhin da.
+  if (kopfVollerName(c)) return '';
   let name = '';
   ((d && d.richtungen) || []).forEach(k => {
     if (name) return;
@@ -4629,6 +4784,9 @@ function nlStationsNamenVoll(d) {
 // Was in der Kopfzeile steht: die eigene Eingabe, sonst der Vorschlag. Ein LEERER Text
 // ist eine Entscheidung ("kein Name"), kein fehlender Wert, darum die Pruefung auf null.
 function nlKopfText(d) {
+  // 26/23/5 vor Firmware 2.7.0: das Geraet zeichnet keine Stationszeile, also auch keine
+  // in der Vorschau und kein Deckel auf vier Zeilen (maxZeilenHier, nlKopfHoehe lesen hier).
+  if (d && kopfVollerName(stilVon(d)) && !fwStationszeile()) return '';
   const e = einstFuer(d);
   return (e.kopf == null) ? nlKopfVorgabe(d) : nlKopfKurz(e.kopf, d ? stilVon(d) : 0).trim();
 }
@@ -4784,7 +4942,7 @@ function designZeichnen() {
   let h = zeilenzahlFeld();
   // Der Stationsname in der Kopfzeile gehoert zum Aussehen DIESES Bretts und steht darum
   // hier, gleich neben der Zeilenzahl (nur der NL-Screen hat eine Kopfzeile dafuer).
-  if (k.kopfName && (!k.kopfOptional || fwNlFarben())) h += nlKopfFeld(d, di);
+  if (k.kopfName && (!k.kopfOptional || fwStationszeile())) h += nlKopfFeld(d, di);
 
   // Eigenes Display: der Baukasten steht im Pop-up und geht Schritt fuer Schritt, wie im
   // alten Konfigurator. Alles auf einmal in der Karte war zu viel auf einmal
@@ -5006,6 +5164,7 @@ function fahrzeugZeichnen() {
   const k = STIL_KANN[parseInt(c, 10)] || {};
   const nullWahl = nullKnoepfe(k.blinken, c, fwNullwahl());
   const bahnsteigWahl = !!k.bahnsteig && fwBahnsteig();
+  const verspaetungWahl = kannVerspaetung(c);
   // Die zweite Abfahrt kann jeder Stil mit Countdown, nur ein Uhr-Brett nicht. Damit hat
   // dieser Block auch bei Stilen etwas zu zeigen, die sonst nichts koennen.
   // NICHT auf einem chronologischen Brett: dort ist jede Zeile eine eigene Abfahrt, und
@@ -5015,7 +5174,7 @@ function fahrzeugZeichnen() {
   // derselbe Fall wie beim Paris-Display am 06.11.). Warum das Brett nach Uhrzeit
   // sortiert, steht als Satz ueber der Zeilenliste.
   const zweiteWahl = !!d && !zeigtUhr(d) && !zeitbasiert(d);
-  const kann = k.fahrzeug || k.verspaetung || nullWahl.length > 0 || bahnsteigWahl || zweiteWahl;
+  const kann = k.fahrzeug || verspaetungWahl || nullWahl.length > 0 || bahnsteigWahl || zweiteWahl;
   block.style.display = kann ? '' : 'none';
   if (!kann) { block.classList.remove('offen'); return; }
   const e = einstFuer(d);
@@ -5025,7 +5184,7 @@ function fahrzeugZeichnen() {
     const worte = [];
     if (zweiteWahl) worte.push('Zweite Abfahrt');
     if (nullWahl.length) worte.push('Anzeige bei 0');
-    if (k.verspaetung) worte.push('Versp\u00e4tung');
+    if (verspaetungWahl) worte.push('Versp\u00e4tung');
     if (bahnsteigWahl) worte.push('Bahnsteig');
     if (k.fahrzeug) worte.push('Hochflurer, Niederflur, Klimaanlage');
     unter.textContent = worte.join(', ');
@@ -5068,9 +5227,12 @@ function fahrzeugZeichnen() {
     });
     h += '</div>';
   }
-  if (k.verspaetung) {
-    h += schieber('Versp\u00e4tung herausstechend',
-                  'Zeigt "+X" farbig und f\u00e4rbt die Abfahrtszeit',
+  if (verspaetungWahl) {
+    // Nur die OEBB-Tafel faerbt auch die Abfahrtszeit, Matrix und eigenes Design setzen
+    // "+X" farbig vor die Zahl.
+    h += schieber('Versp\u00e4tung herausstechend' + (istEigen(c) ? ' ' + neuBadge('verspaetungEigen') : ''),
+                  parseInt(c, 10) === 12 ? 'Zeigt "+X" farbig und f\u00e4rbt die Abfahrtszeit'
+                                         : 'Zeigt "+X" farbig vor der Abfahrtszeit',
                   e.d === 1, 'verspaetungSchalten(' + di + ')');
   }
   // Steht dort, wo sonst der Zugtyp steht. Passt "Bstg. 9A-B" nicht in die Kopfzeile,
@@ -5318,7 +5480,7 @@ function helligkeitSetzen(wert) { helligkeit = wert; allesZeichnen(); }
 function dialogZeigen(titel, text, knoepfe, art, inhalt) {
   const schleier = document.getElementById('schleier');
   const sinn = document.getElementById('dlgSinn');
-  sinn.className = 'sinn ' + (art === 'doppelt' ? 'doppelt' : 'warnung');
+  sinn.className = 'sinn ' + (art === 'doppelt' || art === 'ok' ? art : 'warnung');
   sinn.innerHTML = DLG_SINN[art] || DLG_SINN.warnung;
   document.getElementById('dlgTitel').textContent = titel;
   document.getElementById('dlgText').textContent = text;

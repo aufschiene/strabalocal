@@ -14312,11 +14312,13 @@ function nlFaehig() { return fwAtLeast(NL_MIN_FW); }
 // die Vorschau (dvNlHTML) genauso. Bis 18.11.2026 stand hier 12, und der Kunde sah
 // "Station Stad" statt "Station Stadspolders".
 var NL_KOPF_MAX = 32;
-// Schweiz/Liechtenstein (26), Matrix (23) und DB S-Bahn (5) tragen seit Firmware 2.6.14
+// Schweiz/Liechtenstein (26), Matrix (23) und DB S-Bahn (5) tragen seit Firmware 2.7.0
 // dieselbe Stationszeile wie die Niederlande, aber mit dem VOLLEN Namen samt Komma
 // ("Lugano, Via Olgiati") und nur, wenn genau EINE Station auf dem Display liegt.
+// 2.7.0, nicht 2.6.14: die 2.6.14 ging am 25.11. raus, die Stationszeile kam erst am 27.11.
+// dazu. Mit 2.6.14 als Schranke bekamen Geraete ohne Stationszeile vier statt fuenf Zeilen.
 var KOPF_STILE_VOLL = [5, 23, 26];
-var KOPF_VOLL_MIN_FW = '2.6.14';
+var KOPF_VOLL_MIN_FW = '2.7.0';
 function kopfVollerName(cid) { return KOPF_STILE_VOLL.indexOf(parseInt(cid, 10)) >= 0; }
 function kopfStilKannNamen(cid) {
   var c = parseInt(cid, 10);
@@ -14366,13 +14368,10 @@ function nlKopfVorschlag(cid) {
     var c = (typeof stationDisplayColour === 'function') ? stationDisplayColour(x) : NaN;
     return parseInt(c, 10) === parseInt(cid, 10);
   });
-  // 26/23/5, Pauls Regel: eine Haltestelle bekommt ihren vollen Namen, mehrere bekommen
-  // keinen ("viele Haltestellen? kein Name, selber schuld").
-  if (kopfVollerName(cid)) {
-    if (meine.length !== 1) return '';
-    var voll = String(meine[0].dbBaseName || meine[0].stopName || meine[0].name || '');
-    return nlKopfSauber(voll.split(' · ')[0], cid);
-  }
+  // 26/23/5: die Stationszeile ist von Haus aus AUS (Paul 27.11.2026). Ohne gespeicherten
+  // Wert schreibt der Konfigurator also kein '#', und das Geraet zeigt keinen Balken.
+  // Angeschaltet wird sie in den Einstellungen.
+  if (kopfVollerName(cid)) return '';
   var st = meine[0] || alle[0];
   return nlKopfAusName(st && (st.stopName || st.name));
 }
@@ -24375,6 +24374,10 @@ function sendConfigToDeviceDirect(config) {
   if (inIframe) {
     // Sende an Parent (ESP32-Seite)
     window.parent.postMessage(configData, '*');
+    // Ab Firmware 2.7.0 antwortet die Display-Seite (configSaving/configSaved), dann zeigt
+    // diese Seite selbst "Gespeichert" mit Zusammenfassung. Die Zeitgeber unten sind nur
+    // noch fuer aeltere Display-Seiten, die nicht antworten.
+    rahmenSpeichernStarten(configData);
 
     // Timeout für Erfolgs-Feedback
     const saveTimeout = setTimeout(() => {
@@ -24392,15 +24395,16 @@ function sendConfigToDeviceDirect(config) {
     }, 10000);
 
     // Status-Updates
-    setTimeout(() => {
+    const t2 = setTimeout(() => {
       updateSavingOverlay('Neustart läuft...');
     }, 2000);
 
-    setTimeout(() => {
+    const t5 = setTimeout(() => {
       updateSavingOverlay('Fertig! Dein catch-it startet neu...');
       clearTimeout(saveTimeout);
       saveRetryCount = 0;
     }, 5000);
+    if (rahmenSpeichern) rahmenSpeichern.timer.push(saveTimeout, t2, t5);
 
   } else {
     // Nicht im iframe - versuche direkt an straba.local zu senden
@@ -24532,6 +24536,211 @@ async function sendConfigDirectToDevice(configData, originalConfig) {
     console.error('Direktes Senden fehlgeschlagen:', error);
     showSaveError();
   }
+}
+
+// ==================== GESPEICHERT MIT ZUSAMMENFASSUNG (28.11.2026) ====================
+// Die Display-Seite ab Firmware 2.7.0 speichert im Hintergrund und meldet configSaving
+// (angenommen) und configSaved {ok}. Dann zeigt der Konfigurator selbst "Gespeichert" und
+// was eingestellt ist, statt dass alles auf "Gespeichert, Weiterleitung zu catch.it"
+// wechselt (Paul 28.11.2026). Aeltere Display-Seiten antworten nicht und wechseln wie bisher.
+let rahmenSpeichern = null;   // { daten, timer: [] }
+function rahmenSpeichernStarten(daten) {
+  if (rahmenSpeichern) rahmenSpeichern.timer.forEach(clearTimeout);
+  rahmenSpeichern = { daten: daten, timer: [] };
+}
+function rahmenSpeichernFertig(ok) {
+  const r = rahmenSpeichern;
+  if (!r) return;
+  r.timer.forEach(clearTimeout);
+  rahmenSpeichern = null;
+  saveRetryCount = 0;
+  hideSavingOverlay();
+  if (ok) zeigeGespeichert(r.daten); else zeigeNichtGespeichert(r.daten);
+}
+window.addEventListener('message', function (ev) {
+  const d = ev.data;
+  if (!d || !rahmenSpeichern || ev.source !== window.parent) return;
+  if (d.type === 'configSaving') {
+    rahmenSpeichern.timer.forEach(clearTimeout);
+    // Antwortet das Display gar nicht (Tunnel wartet hoechstens 25 s), nach 45 s Fehler
+    rahmenSpeichern.timer = [setTimeout(function () { rahmenSpeichernFertig(false); }, 45000)];
+    updateSavingOverlay(catchitSprache() === 'en' ? 'Saving on your display...' : 'Speichere auf deinem Display...');
+  } else if (d.type === 'configSaved') {
+    rahmenSpeichernFertig(!!d.ok);
+  }
+});
+function catchitSprache() {
+  try { const q = String(new URLSearchParams(location.search).get('lang') || '').toLowerCase(); if (q === 'de' || q === 'en') return q; } catch (e) {}
+  try { const v = localStorage.getItem('catchit_lang'); if (v === 'de' || v === 'en') return v; } catch (e) {}
+  return (navigator.language || 'de').toLowerCase().indexOf('de') === 0 ? 'de' : 'en';
+}
+// Liest dasselbe wie das Geraet: masterrow/timerow ("rbl|Linien|c..|r..|g..|d.."),
+// displaysettings (Zeilen je Design). Bretter gleicher d-Nummer gehoeren zusammen.
+function catchitZusammenfassung(daten, nameVon, stilVon, en) {
+  const ds = {};
+  String(daten.displaysettings || '').split(';').forEach(function (teil) {
+    const c = /(?:^|\|)c(\d+)/.exec(teil), r = /\|r(\d+)/.exec(teil);
+    if (c && r && ds[c[1]] === undefined) ds[c[1]] = +r[1];
+  });
+  const zahlen = function (v) { return String(v || '').split(',').map(function (x) { return parseInt(x, 10) || 0; }); };
+  const zeilenListe = zahlen(daten.zeilen), farbListe = zahlen(daten.colour);
+  const bretter = [], nachSchluessel = {};
+  let i = 0;
+  (String(daten.masterrow || '') + ';' + String(daten.timerow || '')).split(';').forEach(function (seg) {
+    const f = seg.split('|').map(function (x) { return x.trim(); });
+    if (f.length < 2 || !f[0]) return;
+    let c = 0, r = 0, d = 0, g = '';
+    f.slice(2).forEach(function (t) {
+      const z = t.charAt(0).toLowerCase(), w = t.slice(1);
+      if (z === 'c') c = parseInt(w, 10) || 0;
+      else if (z === 'r') r = parseInt(w, 10) || 0;
+      else if (z === 'd') d = parseInt(w, 10) || 0;
+      else if (z === 'g') g = w;
+    });
+    if (!c) c = farbListe[i] || farbListe[0] || 0;
+    if (!r) r = ds[c] || zeilenListe[i] || zeilenListe[0] || 0;
+    const schl = d ? 'd' + d : 's' + i;
+    i++;
+    let b = nachSchluessel[schl];
+    if (!b) { b = nachSchluessel[schl] = { stationen: [], zeilen: r, stil: stilVon(c) || '', gehweg: '' }; bretter.push(b); }
+    const namen = [];
+    f[0].split(',').forEach(function (tok) { const n = nameVon(tok.split('!')[0].trim()); if (n && namen.indexOf(n) < 0) namen.push(n); });
+    const titel = namen.join(', ')
+      || (en ? 'Stop ' : 'Haltestelle ') + f[0].split(',')[0].split('!')[0].replace(/^[A-Z][A-Z0-9_]*:/, '');
+    let st = null;
+    b.stationen.forEach(function (x) { if (x.name === titel) st = x; });
+    if (!st) { st = { name: titel, linien: [], alle: false }; b.stationen.push(st); }
+    if (f[1] === '*' || f[1] === '') st.alle = true;
+    else f[1].split(',').forEach(function (tok) {
+      tok.split('+').forEach(function (teil) { const l = teil.split('>')[0].trim(); if (l && st.linien.indexOf(l) < 0) st.linien.push(l); });
+    });
+    const gw = [];
+    g.split(',').forEach(function (x) { const v = parseInt(x, 10) || 0; if (v > 0 && gw.indexOf(v) < 0) gw.push(v); });
+    if (gw.length && !b.gehweg) b.gehweg = gw.join(', ') + ' Min';
+  });
+  return bretter;
+}
+function zsEsc(s) { return String(s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+function zeigeGespeichert(daten) {
+  const en = catchitSprache() === 'en';
+  const namen = {};
+  const bare = function (k) { return String(k || '').split('!')[0].trim().replace(/^[A-Z][A-Z0-9_]*:/, ''); };
+  (typeof stations !== 'undefined' ? stations : []).forEach(function (s) {
+    const n = s.stopName || s.name || '';
+    if (!n) return;
+    [s.fullId, s.stopId].forEach(function (v) {
+      String(v || '').split(',').forEach(function (k) { k = k.split('!')[0].trim(); if (k) { namen[k] = namen[k] || n; namen[bare(k)] = namen[bare(k)] || n; } });
+    });
+  });
+  const nameVon = function (tok) { return namen[tok] || namen[bare(tok)] || namen[bare(tok).split('>')[0]] || ''; };
+  const stilVon = function (c) {
+    if (c >= 101 && c <= 109) return (en ? 'Custom display ' : 'Eigenes Display ') + (c - 100);
+    try { if (typeof ftDisplayName === 'function') { const n = ftDisplayName(c); if (n) return n; } } catch (e) {}
+    return (typeof DISPLAY_TYPE_FEATURES !== 'undefined' && DISPLAY_TYPE_FEATURES[c] && DISPLAY_TYPE_FEATURES[c].name) || '';
+  };
+  const t = en
+    ? { titel: 'Saved', unter: 'Your catch-it restarts and shows your departures in about 15 seconds.', karte: 'Your settings',
+        anzeige: 'Board', alle: 'All lines', linien: 'Lines', linie: 'Line', zeilen: 'rows', zeile: 'row', gehweg: 'walk',
+        nacht: 'Night mode', aus: 'off', hell: 'Brightness', stufen: ['', 'Dark', 'Medium', 'Bright'],
+        weiter: 'Keep adjusting', fertig: 'Done' }
+    : { titel: 'Gespeichert', unter: 'Dein catch-it startet neu und zeigt in etwa 15 Sekunden deine Abfahrten.', karte: 'Das hast du eingestellt',
+        anzeige: 'Anzeige', alle: 'Alle Linien', linien: 'Linien', linie: 'Linie', zeilen: 'Zeilen', zeile: 'Zeile', gehweg: 'Gehweg',
+        nacht: 'Nachtmodus', aus: 'aus', hell: 'Helligkeit', stufen: ['', 'Dunkel', 'Mittel', 'Hell'],
+        weiter: 'Weiter einstellen', fertig: 'Fertig' };
+  let bretter = [];
+  try { bretter = catchitZusammenfassung(daten, nameVon, stilVon, en); } catch (e) { bretter = []; }
+  let h = '<div class="gs-k"><div class="gs-haken">✓</div><h3 class="gs-titel">' + zsEsc(t.titel) + '</h3>'
+    + '<p class="gs-unter">' + zsEsc(t.unter) + '</p>';
+  if (bretter.length) {
+    h += '<div class="gs-karte"><div class="gs-h">' + zsEsc(t.karte) + '</div>';
+    bretter.slice(0, 12).forEach(function (b, i) {
+      h += '<div class="gs-brett">' + (bretter.length > 1 ? '<div class="gs-nr">' + zsEsc(t.anzeige) + ' ' + (i + 1) + '</div>' : '');
+      b.stationen.slice(0, 8).forEach(function (st) {
+        const l = st.alle || !st.linien.length ? t.alle
+          : (st.linien.length === 1 ? t.linie : t.linien) + ': ' + st.linien.slice(0, 24).join(', ');
+        h += '<div class="gs-st">' + zsEsc(st.name) + '</div><div class="gs-li">' + zsEsc(l) + '</div>';
+      });
+      const zusatz = [b.zeilen ? b.zeilen + ' ' + (b.zeilen === 1 ? t.zeile : t.zeilen) : '', b.stil,
+                      b.gehweg ? t.gehweg + ' ' + b.gehweg : ''].filter(Boolean).join(' · ');
+      h += (zusatz ? '<div class="gs-zus">' + zsEsc(zusatz) + '</div>' : '') + '</div>';
+    });
+    h += '</div>';
+  }
+  const nv = parseInt(daten.nightstart, 10), nb = parseInt(daten.nightend, 10);
+  const nacht = daten.nightmode !== '1' ? t.aus : en ? nv + ':00 to ' + nb + ':00' : nv + ' bis ' + nb + ' Uhr';
+  const stufe = t.stufen[parseInt(daten.displaylight, 10)] || '';
+  h += '<div class="gs-karte"><div class="gs-zeile"><span>' + zsEsc(t.nacht) + '</span><span>' + zsEsc(nacht) + '</span></div>'
+    + (stufe ? '<div class="gs-zeile"><span>' + zsEsc(t.hell) + '</span><span>' + zsEsc(stufe) + '</span></div>' : '') + '</div>'
+    + '<div class="gs-knoepfe"><button type="button" class="gs-haupt" id="gsWeiter">' + zsEsc(t.weiter) + '</button>'
+    + '<button type="button" class="gs-neben" id="gsFertig">' + zsEsc(t.fertig) + '</button></div></div>';
+  zeigeGsOverlay(h);
+  document.getElementById('gsWeiter').onclick = function () {
+    schliesseGsOverlay();
+    try { window.parent.postMessage({ type: 'weiterEinstellen' }, '*'); } catch (e) {}
+  };
+  document.getElementById('gsFertig').onclick = function () {
+    try { window.parent.postMessage({ type: 'fertig' }, '*'); } catch (e) {}
+  };
+}
+function zeigeNichtGespeichert(daten) {
+  const en = catchitSprache() === 'en';
+  const t = en
+    ? { titel: 'Not saved', unter: 'Your display did not answer. It may have saved anyway and is restarting. Check your display in a minute, otherwise save again.',
+        nochmal: 'Save again', zurueck: 'Back' }
+    : { titel: 'Nicht gespeichert', unter: 'Dein Display hat nicht geantwortet. Vielleicht ist trotzdem gespeichert und es startet gerade neu. Schau in einer Minute auf dein Display, sonst speichere nochmal.',
+        nochmal: 'Nochmal speichern', zurueck: 'Zurück' };
+  zeigeGsOverlay('<div class="gs-k"><div class="gs-haken gs-rot">!</div><h3 class="gs-titel">' + zsEsc(t.titel) + '</h3>'
+    + '<p class="gs-unter">' + zsEsc(t.unter) + '</p><div class="gs-knoepfe">'
+    + '<button type="button" class="gs-haupt" id="gsNochmal">' + zsEsc(t.nochmal) + '</button>'
+    + '<button type="button" class="gs-neben" id="gsZurueck">' + zsEsc(t.zurueck) + '</button></div></div>');
+  document.getElementById('gsNochmal').onclick = function () {
+    schliesseGsOverlay();
+    showSavingOverlay(en ? 'Saving...' : 'Speichere Einstellungen...');
+    rahmenSpeichernStarten(daten);
+    // Antwortet nichts binnen 45 s: wieder diese Seite
+    rahmenSpeichern.timer.push(setTimeout(function () { rahmenSpeichernFertig(false); }, 45000));
+    try { window.parent.postMessage(daten, '*'); } catch (e) {}
+  };
+  document.getElementById('gsZurueck').onclick = schliesseGsOverlay;
+}
+function zeigeGsOverlay(html) {
+  schliesseGsOverlay();
+  if (!document.getElementById('gsStil')) {
+    const st = document.createElement('style');
+    st.id = 'gsStil';
+    st.textContent = '#gsOverlay{position:fixed;inset:0;z-index:10000;background:var(--paper,#efe7d3);overflow:auto;'
+      + 'padding:28px 16px calc(40px + env(safe-area-inset-bottom));font-family:var(--font-main,Poppins,sans-serif);color:var(--ink,#1b1b1b)}'
+      + '.gs-k{max-width:440px;margin:0 auto}'
+      + '.gs-haken{width:58px;height:58px;border-radius:50%;background:#2f9e55;color:#fff;font-size:30px;font-weight:700;'
+      + 'display:flex;align-items:center;justify-content:center;margin:6px auto 14px;border:3px solid var(--ink,#1b1b1b)}'
+      + '.gs-haken.gs-rot{background:var(--red,#eb3924)}'
+      + '.gs-titel{font-size:26px;font-weight:700;text-align:center;margin:0 0 6px}'
+      + '.gs-unter{font-size:15px;color:#5f5a4f;text-align:center;line-height:1.5;margin:0 0 22px}'
+      + '.gs-karte{background:var(--card,#faf6ec);border:3px solid var(--ink,#1b1b1b);border-radius:10px;box-shadow:5px 5px 0 var(--ink,#1b1b1b);'
+      + 'padding:16px 18px 6px;margin-bottom:18px}'
+      + '.gs-h{font-size:12px;font-weight:600;text-transform:uppercase;letter-spacing:.6px;color:#8a8475;margin-bottom:12px}'
+      + '.gs-brett{padding-bottom:12px;margin-bottom:12px;border-bottom:2px dashed #ddd3bd}'
+      + '.gs-brett:last-child{border-bottom:0;margin-bottom:6px}'
+      + '.gs-nr{font-size:12px;color:#8a8475;margin-bottom:2px}'
+      + '.gs-st{font-size:17px;font-weight:600;line-height:1.35}.gs-li+.gs-st{margin-top:8px}'
+      + '.gs-li{font-size:14px;margin-top:3px;line-height:1.45}'
+      + '.gs-zus{font-size:13px;color:#8a8475;margin-top:4px}'
+      + '.gs-zeile{display:flex;justify-content:space-between;gap:12px;font-size:14px;padding:9px 0;border-top:2px dashed #ddd3bd}'
+      + '.gs-zeile:first-child{border-top:0}.gs-zeile span:first-child{color:#8a8475}.gs-zeile span:last-child{font-weight:600;text-align:right}'
+      + '.gs-knoepfe{display:flex;flex-direction:column;gap:12px;margin-top:4px}'
+      + '.gs-knoepfe button{font:inherit;font-weight:700;font-size:16px;padding:14px;border-radius:10px;border:3px solid var(--ink,#1b1b1b);'
+      + 'box-shadow:4px 4px 0 var(--ink,#1b1b1b);cursor:pointer}'
+      + '.gs-haupt{background:var(--red,#eb3924);color:#fff}.gs-neben{background:#fff;color:var(--ink,#1b1b1b)}';
+    document.head.appendChild(st);
+  }
+  const o = document.createElement('div');
+  o.id = 'gsOverlay';
+  o.innerHTML = html;
+  document.body.appendChild(o);
+}
+function schliesseGsOverlay() {
+  const o = document.getElementById('gsOverlay');
+  if (o) o.remove();
 }
 
 // ==================== FEHLERBEHANDLUNG ====================
