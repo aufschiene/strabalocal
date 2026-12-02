@@ -349,7 +349,7 @@ function dvVollfarbigHTML(colour, data, rows, previewEl) {
   var destW = 320 - destX - 50 - (mitMin ? 36 : 0);
   var html = data.map(function (dep, i) {
     var ln = String(dep.line || '');
-    var eigen = eigene[ln];
+    var eigen = dvFarbeFuerLinie(eigene, ln);
     var bg = (eigen && eigen.bg) || dvLineColorCss(dep.lineColor) || WIEN_BADGE[ln.toUpperCase()] || '#5a6470';
     var fg = eigen ? eigen.fg : dvLineColorCss(dep.lineTextColor);
     if (!fg) {
@@ -632,6 +632,21 @@ var DV_SBAHN_GRUND = { 1: '#003cb4', 2: '#2878e1', 3: '#001e64' };
 // Eigene Linienfarben aus c<stil>|P ("Linie:flaeche:schrift", komma-getrennt), wie
 // setPerLineBadgeColors der Firmware. Die Berliner S-Bahn-Pille und die niederlaendische
 // Flaeche lesen dasselbe Feld, jede aus ihrem eigenen Stil-Segment.
+// Gattung einer Linie wie in der Firmware (DisplayRenderer::linienGattung): die Buchstaben am
+// Anfang, gross. "S2" -> "S", "RB 15" -> "RB", "ICE 597" -> "ICE", "11" -> "" (keine Gattung).
+function dvLinienGattung(ln) {
+  var m = /^[A-Za-z]+/.exec(String(ln == null ? '' : ln).replace(/^ +/, ''));
+  return m ? m[0].toUpperCase() : '';
+}
+// Eigene Farbe einer Linie wie farbeFuerLinie der Firmware (ab 2.7.3): zuerst die Linie selbst,
+// sonst ihre Gattung ("S*" = alle S-Linien). Eine eigene Linie geht also der Gattung vor.
+function dvFarbeFuerLinie(tabelle, ln) {
+  if (!tabelle) return null;
+  ln = String(ln == null ? '' : ln);
+  if (Object.prototype.hasOwnProperty.call(tabelle, ln) && tabelle[ln]) return tabelle[ln];
+  var g = dvLinienGattung(ln);
+  return (g && tabelle[g + '*']) || null;
+}
 function dvEigeneLinienFarben(colour) {
   // dsVal des Konfigurators parst Zahlen und gaebe fuer die Liste nichts zurueck; in
   // anzeigen.html haelt es sie als Text. Darum zuerst dsStrVal fragen.
@@ -641,6 +656,7 @@ function dvEigeneLinienFarben(colour) {
   String(roh == null ? '' : roh).split(',').forEach(function (x) {
     var st = x.split(':');
     var ln = (st[0] || '').trim();
+    if (/\*$/.test(ln)) ln = ln.toUpperCase();   // Gattung ("s*" = "S*"), wie farbSchluessel
     var bg = dvLineColorCss(st[1]);
     if (ln && bg) raus[ln] = { bg: bg, fg: dvLineColorCss(st[2]) };
   });
@@ -671,7 +687,7 @@ function dvSBerlinHTML(colour, data, rows, previewEl) {
     if (!dep || !dep.line) return '';
     var pillH = M.pillH, py = Math.floor((rowH - pillH) / 2);
     var bg = dvLineColorCss(dep.lineColor), fg = dvLineColorCss(dep.lineTextColor);
-    var eigen = eigene[String(dep.line)];
+    var eigen = dvFarbeFuerLinie(eigene, dep.line);
     if (eigen) { bg = eigen.bg; fg = eigen.fg; }
     if (!bg) { bg = dvSBahnErsatzfarbe(dep.line); fg = fg || '#ffffff'; }
     else if (!fg) {
@@ -1156,7 +1172,7 @@ function dvBodoHTML(colour, data, rows, previewEl) {
 //   B Hintergrund, T Schrift, U Badge-Rand, H Badge-Hintergrund, V Badge-Schrift,
 //   G 1 glatt / 2 Punktraster, F 1 Modern / 2 Classic / 3 Matrix,
 //   A 1 Badges / 0 Linienname gross, W 1 Ziel fett, M 1 Ziel mittig statt oben,
-//   P Linienfarben je Linie, N Name.
+//   P Linienfarben je Linie oder Gattung ("S*" = alle S-Linien, ab Firmware 2.7.3), N Name.
 var FC_STD = { B: '1e2328', T: 'ffffff', U: '0089cf', H: '0089cf', V: 'ffffff',
                G: '1', F: '1', A: '1', W: '0', M: '0', P: {} };
 
@@ -1272,7 +1288,7 @@ function dvFreeColorHTML(colour, data, rows, previewEl, cfg) {
   var glowT = isMatrix ? 'text-shadow:0 0 5px #' + cfg.T + ';' : '';
   var html = '';
   data.forEach(function (dep, i) {
-    var lc = (cfg.P || {})[dep.line] || null;
+    var lc = dvFarbeFuerLinie(cfg.P, dep.line);   // Linie, sonst ihre Gattung ("S*", ab 2.7.3)
     var bBg = (lc && lc.bg) ? '#' + lc.bg : '#' + cfg.H;
     var bTx = (lc && lc.tx) ? '#' + lc.tx : '#' + cfg.V;
     var bOl = lc ? ((lc.ol ? '#' + lc.ol : bBg)) : '#' + cfg.U;
@@ -1650,7 +1666,7 @@ function dvNlHTML(colour, data, rows, previewEl) {
         var fg = dvLineColorCss(dep.lineTextColor);
         // Eigene Farbe schlaegt die Feedfarbe. Nur hier drin, also nur bei eingeschalteter
         // Flaeche: ohne Flaeche steht die Nummer in Tinte da, genau wie am Geraet.
-        var eigen = eigene[String(dep.line)];
+        var eigen = dvFarbeFuerLinie(eigene, dep.line);
         if (eigen) { bg = eigen.bg; fg = eigen.fg; }
         var c = dvHexRgb(bg);
         if (!fg) fg = (c[0] * 299 + c[1] * 587 + c[2] * 114 > 150000) ? TINTE : '#ffffff';

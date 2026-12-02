@@ -431,6 +431,11 @@
   /* Eigene Linienfarben (DB S-Bahn, NL): die Linien als Kaestchen wie am Display, darunter die
      Farben der aufgeklappten Linie (Paul 25.11.2026). */
   .lf-reihe { display: flex; flex-wrap: wrap; gap: 9px; margin: 6px 0 2px; }
+  /* Farben je Linie oder je Gattung ("S*" = alle S-Linien, Firmware 2.7.3) */
+  .lf-art { margin: 4px 0 12px; }
+  .lf-art .neu-badge { margin-left: 6px; }
+  .lf-gilt { font-size: 12px; color: var(--grau); margin-top: 6px; }
+  .linienfarbe .wort small { display: block; font-size: 11px; margin-top: 2px; }
   .lf-chip { position: relative; min-width: 48px; height: 36px; padding: 0 11px; line-height: 1;
              display: inline-flex; align-items: center; justify-content: center;
              font-size: 16px; font-weight: 800; box-shadow: 2px 2px 0 var(--tinte); }
@@ -604,7 +609,7 @@
 <script src="renderer-host.js?v=3"></script>
 <!-- Die Versionsnummer bei jeder Aenderung am Renderer hochzaehlen: GitHub Pages
      liefert die Datei sonst bis zu zehn Minuten aus dem Cache weiter. -->
-<script src="display-renderer.js?v=9"></script>
+<script src="display-renderer.js?v=10"></script>
 <script>
 const DEP_API  = 'https://api.straba.at/api/v1/wl/departures';
 const SUCH_API = 'https://api.straba.at/api/v1/stops/search';
@@ -1644,7 +1649,9 @@ const NEU_SEIT = {
   automatik: '2026-11-03',   // Linien ruecken nach, wenn andere nicht fahren
   // Verspaetung im eigenen Design (Firmware 2.7.2). Nur am Schalter, nicht oben am Block:
   // der Block ist fuer alle anderen Stile nicht neu.
-  verspaetungEigen: '2026-11-30'
+  verspaetungEigen: '2026-11-30',
+  // Farben je Gattung (Firmware 2.7.3), nur an der Wahl "Je Gattung"
+  gattungsFarben: '2026-12-02'
 };
 // Welcher Block zeigt das NEU oben? Ein Block ist neu, solange eine seiner Funktionen neu ist.
 const NEU_BLOCK = {
@@ -2121,6 +2128,42 @@ function kannVerspaetung(c) {
   if (!istEigen(c)) return true;
   return !!geraetVersion && versionMin(geraetVersion, FW_MIT_EIGEN_VERSPAETUNG);
 }
+// Farben je Gattung (Kunde Frankfurt 02.12.2026: S-Bahn gruen, Regionalbahn rot auf demselben
+// Display): ab 2.7.3 liest das Geraet in der P-Liste auch "S*" = alle Linien mit S, "RB*" = alle
+// RB. Eine eigene Linie geht vor. Aeltere Geraete finden "S*" bei keiner Linie und uebergehen den
+// Eintrag folgenlos, die Wahl waere dort nur eine Behauptung, darum die Schranke. Die Liste selbst
+// reichen wir immer unveraendert durch (pListeVon, customrowBauen).
+const FW_MIT_GATTUNGSFARBEN = '2.7.3';
+function fwGattungsFarben() {
+  return !!geraetVersion && versionMin(geraetVersion, FW_MIT_GATTUNGSFARBEN);
+}
+function istGattungsSchluessel(k) { return /\*$/.test(String(k == null ? '' : k)); }
+// Schluessel wie farbSchluessel am Geraet: eine Gattung gross ("rb*" = "RB*"), eine Linie wie sie ist
+function farbSchluessel(k) {
+  k = String(k == null ? '' : k).trim();
+  return istGattungsSchluessel(k) ? k.toUpperCase() : k;
+}
+// Die Gattungen einer Linienliste in der Reihenfolge, in der sie zuerst vorkommen:
+// S2, RB22, S1 ergibt S und RB. Linien ohne Buchstaben vorne (Strassenbahn "62") haben keine.
+function gattungenVon(linien) {
+  const raus = [];
+  linien.forEach(ln => { const g = dvLinienGattung(ln); if (g && raus.indexOf(g) < 0) raus.push(g); });
+  return raus;
+}
+// Die Linien einer Gattung ("S*") unter den gegebenen
+function linienDerGattung(linien, k) {
+  const g = String(k).replace(/\*$/, '').toUpperCase();
+  return linien.filter(ln => dvLinienGattung(ln) === g);
+}
+// Die Wahl "Je Linie / Je Gattung" ueber den Kaestchen, fuer beide Editoren. fn ist der Name
+// des Setzers (lfArtSetzen, eigenArtSetzen), c die Nummer des Stils.
+function farbArtHtml(art, fn, c) {
+  const knopf = (wert, text) => '<button type="button" class="' + (art === wert ? 'an' : '') + '"'
+    + ' onclick="' + fn + '(' + parseInt(c, 10) + ',\'' + wert + '\')">' + text + '</button>';
+  return '<div class="schalter lf-art">' + knopf('linie', 'Je Linie')
+       + knopf('gattung', 'Je Gattung' + neuBadge('gattungsFarben')) + '</div>';
+}
+
 // Ab dieser Firmware gibt es den Stil Vollfarbig (colour 28). Aeltere Geraete kennen die 28
 // nicht und zeichnen das Wiener Display in Gelb, darum steht er erst dann zur Wahl.
 const FW_MIT_VOLLFARBIG = '2.6.14';
@@ -3472,7 +3515,7 @@ function customrowLesen(zeile) {
         g.P = {};
         wert.split(',').forEach(x => {
           const st = x.split(':');
-          if (st[0]) g.P[st[0]] = { bg: st[1] || '', tx: st[2] || '', ol: st[3] || '' };
+          if (st[0]) g.P[farbSchluessel(st[0])] = { bg: st[1] || '', tx: st[2] || '', ol: st[3] || '' };
         });
       } else if ('BTUHVGFAWM'.indexOf(buch) >= 0) g[buch] = wert;
     }
@@ -5294,7 +5337,7 @@ function pLesen(c, wert) {
   Object.keys(farben).forEach(k => delete farben[k]);
   String(wert || '').split(',').forEach(x => {
     const st = x.split(':');
-    const ln = (st[0] || '').trim();
+    const ln = farbSchluessel(st[0] || '');
     if (ln && /^[0-9a-fA-F]{6}$/.test(st[1] || '')) {
       farben[ln] = { bg: st[1].toLowerCase(), tx: /^[0-9a-fA-F]{6}$/.test(st[2] || '') ? st[2].toLowerCase() : '' };
     }
@@ -5311,9 +5354,20 @@ function stilErsatzfarbe(c, ln) {
 // Was fuer eine Linie gerade gilt: eigene Farbe, sonst die vom Server, sonst die Tabelle
 // des Stils. Schrift ohne Angabe nach Helligkeit wie am Geraet.
 function linieFarbenVon(c, ln, dep) {
-  const eigen = stilFarben(c)[ln];
+  const tab = stilFarben(c);
+  const gattung = istGattungsSchluessel(ln);
+  // Eine Linie: ihre eigene Farbe, sonst die ihrer Gattung (wie das Geraet ab 2.7.3). Eine
+  // Gattung ("S*"): ihre eigene, sonst das, was ihre erste Linie ohne Gattungsfarbe haette.
+  const eigen = gattung ? tab[ln]
+              : (tab[ln] || (fwGattungsFarben() ? tab[dvLinienGattung(ln) + '*'] : null));
+  let muster = ln;
+  if (gattung && !dep) {
+    const deps = eigenLinienDeps(c);
+    muster = linienDerGattung(Array.from(deps.keys()), ln)[0] || ln;
+    dep = deps.get(muster);
+  }
   const amt = eigenAmtlich(dep);
-  const bg = (eigen && eigen.bg) || (amt && amt.bg) || stilErsatzfarbe(c, ln);
+  const bg = (eigen && eigen.bg) || (amt && amt.bg) || stilErsatzfarbe(c, muster);
   let tx = (eigen && eigen.tx) || (!eigen && amt && amt.tx) || '';
   if (!tx) {
     const n = parseInt(bg, 16);
@@ -5343,28 +5397,53 @@ function linienFarbenHtml(c) {
   // wie das, was hinterher auf dem Display steht.
   const rund = (ci === 27 || ci === 28) ? '4px' : '999px';
   const eigen = stilFarben(ci);
-  const offen = linien.indexOf(lfOffen[ci]) >= 0 ? lfOffen[ci] : null;
-  let h = '<div class="lf-reihe">';
-  linien.forEach(ln => {
+  // Je Gattung (ab Firmware 2.7.3): dann stehen hier S, RB, RE statt der einzelnen Linien.
+  const gattungen = fwGattungsFarben() ? gattungenVon(linien) : [];
+  const art = gattungen.length ? lfArtVon(ci) : 'linie';
+  const kaestchen = (art === 'gattung') ? gattungen.map(g => g + '*') : linien;
+  const offen = kaestchen.indexOf(lfOffen[ci]) >= 0 ? lfOffen[ci] : null;
+  let h = gattungen.length ? farbArtHtml(art, 'lfArtSetzen', ci) : '';
+  h += '<div class="lf-reihe">';
+  kaestchen.forEach(ln => {
     const f = linieFarbenVon(ci, ln, deps.get(ln));
+    const gattungsFarbe = art === 'linie' && !eigen[ln] && gattungen.length && eigen[dvLinienGattung(ln) + '*'];
     h += '<button type="button" class="lf-chip' + (ln === offen ? ' offen' : '') + (eigen[ln] ? ' eigen' : '') + '" onmousedown="event.preventDefault()"'
        + ' data-stil="' + ci + '" data-linie="' + escapeHtmlFt(ln) + '"'
        + ' style="background:#' + f.bg + ';color:#' + f.tx + ';border-radius:' + rund + '"'
-       + ' title="' + (eigen[ln] ? 'Eigene Farbe' : 'Offizielle Farbe') + '"'
-       + ' onclick="lfOeffnen(' + ci + ',' + escapeHtmlFt(lfArg(ln)) + ')">' + escapeHtmlFt(ln) + '</button>';
+       + ' title="' + (eigen[ln] ? 'Eigene Farbe' : gattungsFarbe ? 'Farbe der Gattung ' + escapeHtmlFt(dvLinienGattung(ln)) : 'Offizielle Farbe') + '"'
+       + ' onclick="lfOeffnen(' + ci + ',' + escapeHtmlFt(lfArg(ln)) + ')">' + escapeHtmlFt(ln.replace(/\*$/, '')) + '</button>';
   });
   h += '</div>';
   if (!offen) {
+    if (art === 'gattung') {
+      return h + '<div class="hinweis">Tippe eine Gattung an. Ihre Farbe gilt f\u00fcr alle Linien, die '
+               + 'mit diesen Buchstaben beginnen, auch f\u00fcr neue: S f\u00e4rbt S1, S2 und jede weitere S. '
+               + 'Eine einzeln gef\u00e4rbte Linie beh\u00e4lt ihre Farbe.</div>';
+    }
     return h + '<div class="hinweis">Tippe eine Linie an, um ihre Farbe zu \u00e4ndern. Der rote Punkt '
              + 'hei\u00dft: eigene Farbe. Sie gilt auf allen Displays mit diesem Design.</div>';
   }
   const f = linieFarbenVon(ci, offen, deps.get(offen));
   const e = eigen[offen];
   const arg = escapeHtmlFt(lfArg(offen));
-  h += '<div class="lf-editor"><div class="lf-kopf"><span class="lf-titel">Linie ' + escapeHtmlFt(offen) + '</span>'
-     + (e ? '<button type="button" class="lf-zurueck" onclick="lfOffiziell(' + ci + ',' + arg + ')">Zur offiziellen Farbe</button>'
-          : '<span class="lf-stand">Offizielle Farbe</span>')
-     + '</div><div class="lf-name">' + (ci === 27 || ci === 28 ? 'Fl\u00e4che' : 'Pille') + '</div><div class="lf-palette">';
+  const istG = istGattungsSchluessel(offen);
+  const gName = offen.replace(/\*$/, '');
+  let gilt = '';
+  if (istG) {
+    const betroffen = linienDerGattung(linien, offen);
+    const eigeneDrin = betroffen.filter(x => eigen[x]);
+    gilt = '<div class="lf-gilt">Gilt f\u00fcr ' + escapeHtmlFt(betroffen.join(', ')) + ' und jede weitere Linie mit '
+         + escapeHtmlFt(gName) + '.' + (eigeneDrin.length
+           ? ' ' + escapeHtmlFt(eigeneDrin.join(', ')) + (eigeneDrin.length > 1 ? ' haben' : ' hat')
+             + ' eine eigene Farbe und ' + (eigeneDrin.length > 1 ? 'bleiben' : 'bleibt') + ' so.'
+           : '') + '</div>';
+  }
+  // Eine Linie ohne eigene Farbe kann schon die ihrer Gattung tragen, dann steht das hier.
+  const vonGattung = !e && vonGattungMoeglich(ci, offen);
+  h += '<div class="lf-editor"><div class="lf-kopf"><span class="lf-titel">' + (istG ? 'Alle mit ' : 'Linie ') + escapeHtmlFt(istG ? gName : offen) + '</span>'
+     + (e ? '<button type="button" class="lf-zurueck" onclick="lfOffiziell(' + ci + ',' + arg + ')">' + (vonGattungMoeglich(ci, offen) ? 'Eigene Farbe entfernen' : 'Zur offiziellen Farbe') + '</button>'
+          : '<span class="lf-stand">' + (vonGattung ? 'Farbe von allen mit ' + escapeHtmlFt(dvLinienGattung(offen)) : 'Offizielle Farbe') + '</span>')
+     + '</div>' + gilt + '<div class="lf-name">' + (ci === 27 || ci === 28 ? 'Fl\u00e4che' : 'Pille') + '</div><div class="lf-palette">';
   LF_PALETTE.forEach(p => {
     h += '<button type="button" class="lf-farbe' + (e && e.bg === p ? ' an' : '') + '" onmousedown="event.preventDefault()" style="background:#' + p + '"'
        + ' aria-label="#' + p + '" onclick="lfFlaeche(' + ci + ',' + arg + ',\'' + p + '\', true)"></button>';
@@ -5384,6 +5463,25 @@ function linienFarbenHtml(c) {
        + ' onclick="lfSchrift(' + ci + ',' + arg + ',\'' + st[0] + '\')">' + st[1] + '</button>';
   });
   return h + '</div></div>';
+}
+// Je Stil: Kaestchen je Linie oder je Gattung. Ohne Wahl zeigt der Editor die Gattungen, sobald
+// eine Gattung schon eine Farbe hat, sonst die Linien.
+const lfArt = {};
+function lfArtVon(c) {
+  c = parseInt(c, 10);
+  if (lfArt[c]) return lfArt[c];
+  return Object.keys(stilFarben(c)).some(istGattungsSchluessel) ? 'gattung' : 'linie';
+}
+// Traegt die Gattung dieser Linie eine Farbe? Dann landet die Linie ohne eigene Farbe dort,
+// nicht bei der offiziellen.
+function vonGattungMoeglich(c, ln) {
+  return !istGattungsSchluessel(ln) && fwGattungsFarben() && !!stilFarben(c)[dvLinienGattung(ln) + '*'];
+}
+function lfArtSetzen(c, art) {
+  c = parseInt(c, 10);
+  lfArt[c] = (art === 'gattung') ? 'gattung' : 'linie';
+  lfOffen[c] = null;
+  allesZeichnen();
 }
 function lfOeffnen(c, ln) {
   c = parseInt(c, 10);
@@ -5870,8 +5968,11 @@ function eigenSchritte(c) {
   // Der Hinweis an dieser Stelle schickte die Kunden dorthin zurueck, und dort ist das
   // Feintuning seit dem Umzug tot (Kunde 27.10.2026: "weiss nicht, wie ich die wieder
   // getrennt definieren kann").
+  const mitGattung = fwGattungsFarben() && gattungenVon(Array.from(eigenLinienDeps(c).keys())).length > 0;
   teile.push({ kurz: 'Farben je Linie', titel: 'Farben je Linie',
-    text: 'Jede Linie darf ihr eigenes Feld bekommen, zum Beispiel U1 rot und U2 violett.',
+    text: mitGattung
+      ? 'Jede Linie oder ganze Gattung darf ihr eigenes Feld bekommen, zum Beispiel alle S gr\u00fcn und alle RB rot.'
+      : 'Jede Linie darf ihr eigenes Feld bekommen, zum Beispiel U1 rot und U2 violett.',
     html: eigenLinienHtml(c) });
   teile.push({ kurz: 'Feinheiten', titel: 'Feinheiten', text: '', html: sw });
   return teile;
@@ -5919,8 +6020,14 @@ function eigenAmtlich(dep) {
 // (gleiche Farbe heisst am Geraet: kein Rand).
 function eigenLinieFarben(c, ln, deps) {
   const g = eigenVon(c);
-  const p = (g.P || {})[ln];
-  const amt = eigenAmtlich((deps || eigenLinienDeps(c)).get(ln));
+  const P = g.P || {};
+  deps = deps || eigenLinienDeps(c);
+  // Eine Linie: ihre eigenen Farben, sonst die ihrer Gattung (ab Firmware 2.7.3). Eine Gattung
+  // ("S*"): ihre eigenen, sonst der Vorschlag ihrer ersten Linie.
+  const istG = istGattungsSchluessel(ln);
+  const p = istG ? P[ln] : (P[ln] || (fwGattungsFarben() ? P[dvLinienGattung(ln) + '*'] : null));
+  const muster = istG ? (linienDerGattung(Array.from(deps.keys()), ln)[0] || '') : ln;
+  const amt = eigenAmtlich(deps.get(muster));
   return { bg: (p && p.bg) || (amt && amt.bg) || g.H,
            tx: (p && p.tx) || (amt && amt.tx) || g.V,
            ol: (p && p.ol) || (p && p.bg) || (amt && amt.bg) || g.U };
@@ -5939,17 +6046,29 @@ function eigenLinienHtml(c) {
     return '<div class="hinweis">Auf den Displays mit diesem Design liegt noch keine Linie. '
          + 'Sobald eine daliegt, kannst du sie hier einf\u00e4rben.</div>';
   }
-  let h = '<div class="hinweis" style="margin-top:0">Ohne eigene Farbe nimmt eine Linie die '
-        + 'Badge-Farben von oben. Vorgeschlagen ist die offizielle Farbe des Verkehrsbetriebs.</div>';
-  linien.forEach(ln => {
+  // Je Gattung (ab Firmware 2.7.3): eine Zeile je S, RB, RE statt je Linie.
+  const gattungen = fwGattungsFarben() ? gattungenVon(linien) : [];
+  const art = gattungen.length ? eigenArtVon(c) : 'linie';
+  let h = gattungen.length ? farbArtHtml(art, 'eigenArtSetzen', c) : '';
+  h += '<div class="hinweis" style="margin-top:0">' + (art === 'gattung'
+        ? 'Eine Gattung f\u00e4rbt alle Linien, die mit diesen Buchstaben beginnen, auch neue. '
+        + 'Eine einzeln gef\u00e4rbte Linie beh\u00e4lt ihre Farbe.'
+        : 'Ohne eigene Farbe nimmt eine Linie die Badge-Farben von oben. Vorgeschlagen ist die '
+        + 'offizielle Farbe des Verkehrsbetriebs.') + '</div>';
+  const zeilen = (art === 'gattung') ? gattungen.map(x => x + '*') : linien;
+  zeilen.forEach(ln => {
     const an = !!(g.P && g.P[ln]);
     const f = eigenLinieFarben(c, ln, deps);
     const ln2 = escapeHtmlFt(ln);
+    const istG = istGattungsSchluessel(ln);
+    const gattungAn = !istG && !an && gattungen.length && g.P && g.P[dvLinienGattung(ln) + '*'];
+    let wort = an ? 'Eigene Farben' : gattungAn ? 'Wie alle ' + escapeHtmlFt(dvLinienGattung(ln)) : 'Wie das Design';
+    if (istG) wort += '<small>' + escapeHtmlFt(linienDerGattung(linien, ln).join(', ')) + '</small>';
     const arg = "'" + String(ln).replace(/\\/g, '\\\\').replace(/'/g, "\\'") + "'";
     h += '<div class="linienfarbe" data-linie="' + ln2 + '"><div class="kopf">'
        + '<b style="background:#' + f.bg + ';color:#' + f.tx
-       + ';box-shadow:inset 0 0 0 2px #' + f.ol + '">' + ln2 + '</b>'
-       + '<span class="wort">' + (an ? 'Eigene Farben' : 'Wie das Design') + '</span>'
+       + ';box-shadow:inset 0 0 0 2px #' + f.ol + '">' + escapeHtmlFt(ln.replace(/\*$/, '')) + '</b>'
+       + '<span class="wort">' + wort + '</span>'
        + '<button class="schiene' + (an ? ' an' : '') + '" role="switch"'
        + ' aria-checked="' + (an ? 'true' : 'false') + '"'
        + ' onclick="eigenLinieSchalten(' + c + ',' + arg + ')"><span class="kugel"></span></button>'
@@ -5967,6 +6086,17 @@ function eigenLinienHtml(c) {
     h += '</div>';
   });
   return h;
+}
+
+// Je Design: Zeilen je Linie oder je Gattung, wie lfArt bei den Stilen
+const eigenArt = {};
+function eigenArtVon(c) {
+  if (eigenArt[c]) return eigenArt[c];
+  return Object.keys(eigenVon(c).P || {}).some(istGattungsSchluessel) ? 'gattung' : 'linie';
+}
+function eigenArtSetzen(c, art) {
+  eigenArt[c] = (art === 'gattung') ? 'gattung' : 'linie';
+  allesZeichnen();
 }
 
 // An heisst: diese Linie bekommt einen eigenen Eintrag in der P-Liste, und zwar gleich mit
